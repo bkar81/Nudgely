@@ -9,7 +9,7 @@
 
   // ---------- settings ----------
   var DEF = { clientId: '', defaultMinutes: 15, nagMinutes: 15, nag: true, googleNags: 2, readAloud: true, listenReply: true,
-    lang: 'en-IN', theme: 'auto', morningHour: 9, showEvents: true, fullScope: false, autoSave: true, rate: 1 };
+    lang: 'en-IN', theme: 'auto', name: '', morningHour: 9, showEvents: true, fullScope: false, autoSave: true, rate: 1 };
   var S = Object.assign({}, DEF, readJSON('nudgely.settings', {}));
   function saveSettings() { localStorage.setItem('nudgely.settings', JSON.stringify(S)); }
   function readJSON(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
@@ -102,59 +102,85 @@
   function applyTheme() {
     var dark = S.theme === 'dark' || (S.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-    var m = $('meta[name=theme-color]'); if (m) m.content = dark ? '#0E1120' : '#F5F6FB';
+    var m = $('meta[name=theme-color]'); if (m) m.content = dark ? '#11141D' : '#FFF5EE';
   }
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
   // ---------- render ----------
-  var tab = 'today', query = '';
-  function render() {
+  var view = 'home', query = '';
+  var ICONS = [[/milk|buy|grocer|shop|vegetable|fruit|market|order|bread|egg/, 'cart'], [/medicin|tablet|pill|doctor|dentist|hospital|clinic/, 'pill'],
+    [/call|phone|ring|whatsapp/, 'phone'], [/meet|team|standup|review|interview|parents?|family|friend/, 'people'],
+    [/study|read|book|assignment|homework|exam|revise|class|tuition|learn/, 'book'], [/workout|gym|exercise|walk|run|yoga|cycle|ride/, 'gym'],
+    [/pay|bill|rent|bank|emi|loan|fee|insurance|tax|recharge/, 'wallet'], [/water|plant|garden/, 'plant'], [/movie|film|watch|show|match/, 'film'],
+    [/lunch|dinner|breakfast|cook|food|eat|tea|coffee/, 'food'], [/car|bike|service|petrol|fuel|drive|pick ?up|drop/, 'car']];
+  function iconFor(t) { t = String(t).toLowerCase(); for (var i = 0; i < ICONS.length; i++) if (ICONS[i][0].test(t)) return ICONS[i][1]; return 'bell'; }
+  function lists() {
     var now = Date.now(), endToday = sod(now) + 864e5, q = query.toLowerCase();
+    var f = function (n) { return !q || (n.title + ' ' + (n.notes || '')).toLowerCase().indexOf(q) > -1; };
     var open = notes.filter(function (n) { return !n.done; });
-    var lists = {
+    return {
       today: open.filter(function (n) { return n.due < endToday; }).sort(function (a, b) { return a.due - b.due; }),
-      upcoming: open.filter(function (n) { return n.due >= endToday; }).sort(function (a, b) { return a.due - b.due; }),
-      done: notes.filter(function (n) { return n.done; }).sort(function (a, b) { return (b.doneAt || 0) - (a.doneAt || 0); })
+      upcoming: open.filter(function (n) { return n.due >= endToday && f(n); }).sort(function (a, b) { return a.due - b.due; }),
+      done: notes.filter(function (n) { return n.done && f(n); }).sort(function (a, b) { return (b.doneAt || 0) - (a.doneAt || 0); }),
+      upcomingAll: open.filter(function (n) { return n.due >= endToday; }).length
     };
-    ['today', 'upcoming', 'done'].forEach(function (k) { $('#c-' + k).textContent = lists[k].length; });
-    $$('.tab').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
-    var arr = lists[tab].filter(function (n) { return !q || (n.title + ' ' + (n.notes || '')).toLowerCase().indexOf(q) > -1; });
-    var box = $('#list'), html = '', lastGroup = '';
-    if (!arr.length) {
-      var msg = q ? ['Nothing matches', 'Try another word.'] : tab === 'today' ? ['All clear for today', 'Tap the mic and say what you need to remember.'] :
-        tab === 'upcoming' ? ['Nothing coming up', 'Try “call the bank tomorrow at 11”.'] : ['Nothing done yet', 'Ticked notes land here.'];
-      box.innerHTML = '<div class="nothing"><svg><use href="#i-' + (tab === 'done' ? 'check' : 'sun') + '"/></svg><b>' + msg[0] + '</b>' + msg[1] + '</div>';
-      return;
+  }
+  function nothing(title, text) { return '<div class="nothing"><svg><use href="#mascot"/></svg><b>' + title + '</b>' + text + '</div>'; }
+  function render() {
+    var now = Date.now(), L = lists();
+    $$('[data-view]').forEach(function (b) { if (b.tagName === 'BUTTON') b.classList.toggle('on', b.dataset.view === view); });
+    $$('section.view').forEach(function (v) { v.classList.toggle('hidden', v.dataset.view !== view); });
+    $$('[data-count=upcoming]').forEach(function (e) { e.textContent = L.upcomingAll || ''; });
+    $('#today-badge').textContent = L.today.length + (L.today.length === 1 ? ' item' : ' items');
+    // today rows
+    $('#today-list').innerHTML = L.today.length ? L.today.map(function (n) {
+      var over = n.due < now;
+      return '<div class="row-n' + (over ? ' over' : '') + '" data-id="' + n.id + '"><span class="tpill">' + fmtTime(n.due) + '</span>' +
+        '<div class="tt" data-act="edit">' + esc(n.title) + '<small>' + (over ? 'Due ' + relTxt(n.due) : relTxt(n.due)) + (n.repeat ? ' · ' + repTxt(n.repeat) : '') + '</small></div>' +
+        '<button class="okb" data-act="done" aria-label="Mark done">' + ico('check') + '</button>' +
+        '<button class="snzb" data-act="snooze" aria-label="Snooze">' + ico('snooze') + '<span>Snooze</span></button></div>';
+    }).join('') : nothing('All clear for today', 'Tap the mic and say what you need to remember.');
+    // grouped lists
+    function groups(arr, keyFn, isDone) {
+      if (!arr.length) return '';
+      var out = '', cur = null, buf = [], flush = function () {
+        if (!buf.length) return;
+        var t = buf[0]._k, lbl = dayLabel(t), full = new Date(t).toLocaleDateString([], /^(Today|Tomorrow|Yesterday)$/.test(lbl) ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short' });
+        out += '<div class="day"><div class="day-h">' + ico('cal') + esc(lbl) + '<span class="d">' + (lbl === full ? '' : ' · ' + esc(full)) + '</span><span class="badge">' +
+          buf.length + (buf.length === 1 ? ' item' : ' items') + '</span></div>' + buf.map(function (n) {
+            return '<div class="it' + (isDone ? ' done' : '') + '" data-id="' + n.id + '"><span class="tile">' + ico(iconFor(n.title)) + '</span>' +
+              '<div class="b" data-act="edit"><b>' + esc(n.title) + '</b><span>' + ico('clock') + fmtTime(n.due) +
+              (n.repeat ? ' <em>· ' + repTxt(n.repeat) + '</em>' : '') + (n.notes ? ' <em>· note</em>' : '') + '</span></div>' +
+              '<button class="okc" data-act="done" aria-label="' + (isDone ? 'Mark not done' : 'Mark done') + '">' + ico('check') + '</button>' +
+              (isDone ? '<button class="snc" data-act="del" aria-label="Delete">' + ico('trash') + '</button>' :
+                '<button class="snc" data-act="snooze" aria-label="Snooze">' + ico('snooze') + '</button>') + '</div>';
+          }).join('') + '</div>';
+        buf = [];
+      };
+      arr.forEach(function (n) { var k = sod(keyFn(n)); if (k !== cur) { flush(); cur = k; } n._k = k; buf.push(n); });
+      flush(); return out;
     }
-    arr.forEach(function (n) {
-      var g = tab === 'done' ? dayLabel(n.doneAt || n.updated) : tab === 'today' ? (n.due < now ? 'Overdue' : 'Later today') : dayLabel(n.due);
-      if (g !== lastGroup) { html += '<div class="group">' + esc(g) + '</div>'; lastGroup = g; }
-      var over = !n.done && n.due < now;
-      html += '<div class="item' + (n.done ? ' done' : '') + (over ? ' over' : '') + '" data-id="' + n.id + '">' +
-        '<button class="check" data-act="done" aria-label="Mark done">' + ico('check') + '</button>' +
-        '<div class="body" data-act="edit"><div class="tt">' + esc(n.title) + '</div><div class="meta">' +
-        '<span class="pill when">' + ico('clock') + (tab === 'upcoming' ? fmtTime(n.due) : n.done ? fmtWhen(n.due) : fmtTime(n.due) + ' · ' + relTxt(n.due)) + '</span>' +
-        (n.repeat ? '<span class="pill grey">' + ico('repeat') + repTxt(n.repeat) + '</span>' : '') +
-        (n.notes ? '<span class="pill grey">' + ico('note') + 'Note</span>' : '') +
-        (n.dirty && G.wasConnected() ? '<span class="pill grey" title="Waiting to sync">' + ico('cloud') + '</span>' : '') +
-        '</div></div>' +
-        (n.done ? '<button class="snz" data-act="del" aria-label="Delete">' + ico('trash') + '</button>' :
-          '<button class="snz" data-act="snooze" aria-label="Snooze">' + ico('snooze') + '</button>') + '</div>';
-    });
-    box.innerHTML = html;
+    $('#upcoming-list').innerHTML = groups(L.upcoming, function (n) { return n.due; }) ||
+      nothing(query ? 'Nothing matches' : 'Nothing coming up', query ? 'Try another word.' : 'Try “call the bank tomorrow at 11”.');
+    $('#done-list').innerHTML = groups(L.done, function (n) { return n.doneAt || n.updated; }, true) ||
+      nothing(query ? 'Nothing matches' : 'Nothing done yet', query ? 'Try another word.' : 'Notes you tick off land here.');
+    notes.forEach(function (n) { delete n._k; });
+    if ($('#hello')) greet();
   }
 
-  $('#list').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-act]'), it = e.target.closest('.item'); if (!b || !it) return;
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act]'), it = e.target.closest('[data-id]'); if (!b || !it || b.closest('.scrim')) return;
     var n = byId(it.dataset.id); if (!n) return;
     var a = b.dataset.act;
-    if (a === 'done') { if (n.done) { n.done = false; n.doneAt = null; touch(n); } else markDone(n); }
+    if (a === 'done') { if (n.done) { n.done = false; n.doneAt = null; touch(n); toast('Moved back to your list'); } else markDone(n); }
     else if (a === 'edit') openEdit(n);
     else if (a === 'del') removeNote(n);
     else if (a === 'snooze') snoozeMenu(n, b);
   });
-  $$('.tab').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; render(); }; });
-  $('#q').addEventListener('input', function (e) { query = e.target.value; render(); });
+  $$('button[data-view]').forEach(function (b) { b.onclick = function () { view = b.dataset.view; query = ''; $$('.q').forEach(function (q) { q.value = ''; }); render(); window.scrollTo && window.scrollTo(0, 0); }; });
+  $$('.q').forEach(function (q) { q.addEventListener('input', function () { query = q.value; render(); }); });
+  $$('[data-new]').forEach(function (b) { b.onclick = function () { openEdit(null); }; });
+  $('#clear-done').onclick = function () { clearDone(); };
   setInterval(render, 30000);
 
   // ---------- menus ----------
@@ -194,8 +220,11 @@
   function toLocalInput(t) { var d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
 
   function openEdit(n) {
-    var s = openSheet('<h3>Edit note <button class="icon-btn" data-x>' + ico('x') + '</button></h3>' +
-      '<label class="field"><span>What to remember</span><input id="e-title" value="' + esc(n.title) + '"></label>' +
+    var isNew = !n;
+    if (isNew) n = { id: uid(), title: '', due: Date.now() + S.defaultMinutes * MIN, repeat: null, done: false, doneAt: null, nag: S.nag,
+      notes: '', created: Date.now(), updated: Date.now(), dirty: true, eventId: null, lastAlert: null };
+    var s = openSheet('<h3>' + (isNew ? 'New note' : 'Edit note') + ' <button class="icon-btn" data-x>' + ico('x') + '</button></h3>' +
+      '<label class="field"><span>What to remember</span><input id="e-title" placeholder="Buy a milk packet" value="' + esc(n.title) + '"></label>' +
       '<label class="field"><span>When</span><input id="e-when" type="datetime-local" value="' + toLocalInput(n.due) + '"></label>' +
       '<div class="quick">' + [['+15 min', 15], ['+1 hour', 60], ['Tonight 8 PM', 'tonight'], ['Tomorrow 9 AM', 'tm'], ['Next Monday', 'mon']].map(function (q) {
         return '<button data-q="' + q[1] + '">' + q[0] + '</button>'; }).join('') + '</div>' +
@@ -206,8 +235,8 @@
       '</select></label></div>' +
       '<label class="field"><span>Notes</span><textarea id="e-notes" placeholder="Optional details">' + esc(n.notes || '') + '</textarea></label>' +
       '<div class="switch"><div><b>Nag me</b><small>Ask again every ' + S.nagMinutes + ' min until I tick it off</small></div><label class="tog"><input type="checkbox" id="e-nag"' + (n.nag ? ' checked' : '') + '><i></i></label></div>' +
-      '<div class="actions"><button class="btn danger" data-del>' + ico('trash') + 'Delete</button><span class="grow"></span>' +
-      (n.done ? '<button class="btn ghost" data-undone>Not done</button>' : '<button class="btn ghost" data-done>' + ico('check') + 'Done</button>') +
+      '<div class="actions">' + (isNew ? '' : '<button class="btn danger" data-del>' + ico('trash') + 'Delete</button>') + '<span class="grow"></span>' +
+      (isNew ? '' : n.done ? '<button class="btn ghost" data-undone>Not done</button>' : '<button class="btn ghost" data-done>' + ico('check') + 'Done</button>') +
       '<button class="btn" data-save>Save</button></div>');
     $('[data-x]', s).onclick = function () { s.remove(); };
     $$('[data-q]', s).forEach(function (b) {
@@ -225,9 +254,11 @@
       if (!t) return $('#e-title', s).focus();
       n.title = t; if (!isNaN(w) && w !== n.due) { n.due = w; n.lastAlert = null; }
       n.repeat = $('#e-rep', s).value || null; n.notes = $('#e-notes', s).value.trim(); n.nag = $('#e-nag', s).checked;
+      if (isNew) notes.push(n);
       touch(n); s.remove(); toast('Saved · ' + fmtWhen(n.due));
     };
-    $('[data-del]', s).onclick = function () { s.remove(); removeNote(n); };
+    if (isNew) setTimeout(function () { $('#e-title', s).focus(); }, 150);
+    var dl = $('[data-del]', s); if (dl) dl.onclick = function () { s.remove(); removeNote(n); };
     var d1 = $('[data-done]', s); if (d1) d1.onclick = function () { s.remove(); markDone(n); };
     var d2 = $('[data-undone]', s); if (d2) d2.onclick = function () { n.done = false; n.doneAt = null; s.remove(); touch(n); };
   }
@@ -277,28 +308,48 @@
     return r;
   }
 
-  var mic = $('#mic'), input = $('#say'), hint = $('#mic-hint');
+  var mic = $('#mic'), input = $('#say'), hint = $('#mic-hint'), lsheet = null;
   function setListening(on) {
-    listening = on; mic.classList.toggle('listening', on);
-    mic.setAttribute('aria-label', on ? 'Stop listening' : 'Tap and speak');
-    hint.textContent = on ? 'Listening… say it naturally' : (SR ? 'Tap the mic and speak, or type below' : 'Voice needs Chrome or Edge. You can type below.');
+    listening = on;
+    hint.textContent = SR ? 'Tap and speak to Nudgely' : 'Voice needs Chrome or Edge. Tap the keyboard to type.';
   }
+  function showTyping() { $('#sayform').classList.remove('hidden'); setTimeout(function () { input.focus(); }, 50); }
+  $('#act-type').onclick = showTyping;
+  function closeListen() { if (lsheet) { lsheet.remove(); lsheet = null; } setListening(false); }
   mic.onclick = function () {
-    if (listening && rec) { try { rec.stop(); } catch (e) {} return; }
-    if (!SR) { input.focus(); toast('Voice input needs Chrome or Edge'); return; }
-    speechSynthesis && speechSynthesis.cancel && speechSynthesis.cancel();
+    if (!SR) { showTyping(); toast('Voice input needs Chrome or Edge'); return; }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    var cancelled = false;
+    lsheet = openSheet('<button class="mic" data-stop aria-label="Stop listening">' + ico('mic') + '</button>' +
+      '<h2>Listening…</h2><p>Speak your reminder, task or plan</p>' +
+      '<svg class="wave" viewBox="0 0 400 60" preserveAspectRatio="none"><path d="M0 30 Q50 5 100 30 T200 30 T300 30 T400 30"/><path d="M0 30 Q50 50 100 30 T200 30 T300 30 T400 30"/><path d="M0 30 Q60 12 120 30 T240 30 T360 30 T480 30"/></svg>' +
+      '<div class="saying"><small>' + ico('mic') + 'You\u2019re saying…</small><div id="l-text"></div><div class="pv" id="l-pv"></div></div>' +
+      '<div class="lctl"><button class="round-btn" data-cancel aria-label="Cancel">' + ico('x') + '</button>' +
+      '<button class="btn" data-stop>' + ico('stop') + 'Stop listening</button>' +
+      '<button class="round-btn" data-kbd aria-label="Type instead">' + ico('kbd') + '</button></div>', 'listen-sheet');
+    lsheet.dataset.lock = '1';
+    var stop = function () { if (rec) try { rec.stop(); } catch (e) {} };
+    $$('[data-stop]', lsheet).forEach(function (b) { b.onclick = stop; });
+    $('[data-cancel]', lsheet).onclick = function () { cancelled = true; if (rec) try { rec.abort(); } catch (e) {} closeListen(); };
+    $('[data-kbd]', lsheet).onclick = function () { cancelled = true; var t = $('#l-text', lsheet).textContent; if (rec) try { rec.abort(); } catch (e) {} closeListen(); input.value = t; updatePreview(); showTyping(); };
     setListening(true);
     listen({
-      onText: function (t) { input.value = t; updatePreview(); },
+      onText: function (t) {
+        if (!lsheet) return;
+        $('#l-text', lsheet).textContent = t;
+        $('#l-pv', lsheet).innerHTML = previewHtml(t);
+      },
       onError: function (err) {
-        setListening(false);
-        if (err === 'not-allowed' || err === 'service-not-allowed') toast('Allow the microphone for this site to use voice');
-        else if (err === 'network') toast('Voice needs internet. You can type instead.');
+        if (err === 'not-allowed' || err === 'service-not-allowed') { closeListen(); toast('Allow the microphone for this site to use voice'); }
+        else if (err === 'network') { closeListen(); toast('Voice needs internet. You can type instead.'); showTyping(); }
         else if (err !== 'no-speech' && err !== 'aborted') toast('Could not hear that (' + err + ')');
       },
       onEnd: function (t) {
-        setListening(false);
-        if (t) { input.value = t; updatePreview(); if (S.autoSave) submit(true); }
+        closeListen();
+        if (cancelled) return;
+        if (!t) { toast('I didn\u2019t catch that. Tap the mic and try again.'); return; }
+        input.value = t; updatePreview();
+        if (S.autoSave) submit(true); else showTyping();
       }
     });
   };
@@ -310,9 +361,7 @@
     input.value = ''; updatePreview();
     toast('Got it · ' + n.title + ' · ' + fmtWhen(n.due), function () { removeNoteSilent(n); });
     if (fromVoice) speak('Okay. I\u2019ll remind you ' + spokenWhen(n.due) + '.');
-    if (tab === 'done' || (tab === 'today' && n.due >= sod(Date.now()) + 864e5) || (tab === 'upcoming' && n.due < sod(Date.now()) + 864e5)) {
-      tab = n.due < sod(Date.now()) + 864e5 ? 'today' : 'upcoming'; render();
-    }
+    if (view === 'done') { view = n.due < sod(Date.now()) + 864e5 ? 'home' : 'upcoming'; render(); }
   }
   function removeNoteSilent(n) { var i = notes.indexOf(n); if (i < 0) return; notes.splice(i, 1); if (n.eventId) store.addTombstone(n.eventId); store.save(); render(); scheduleSync(); }
   function spokenWhen(t) {
@@ -322,17 +371,20 @@
   }
   $('#sayform').addEventListener('submit', function (e) { e.preventDefault(); submit(false); });
   input.addEventListener('input', updatePreview);
-  function updatePreview() {
-    var t = input.value.trim(), box = $('#preview');
-    $('#send').disabled = !t;
-    if (!t) { box.innerHTML = ''; return; }
-    if (P.isQuery(t)) { box.innerHTML = '<span class="pill">' + ico('cal') + 'Read out my ' + P.isQuery(t).when + '</span>'; return; }
+  function previewHtml(t) {
+    t = String(t || '').trim(); if (!t) return '';
+    if (P.isQuery(t)) return '<span class="pill">' + ico('cal') + 'Read out my ' + P.isQuery(t).when + '</span>';
     var r = P.parse(t, { defaultMinutes: S.defaultMinutes, morningHour: S.morningHour });
-    box.innerHTML = '<span class="pill">' + ico('clock') + esc(fmtWhen(r.due)) + '</span>' +
+    return '<span class="pill">' + ico(iconFor(r.title)) + esc(r.title) + '</span><span class="pill">' + ico('clock') + esc(fmtWhen(r.due)) + '</span>' +
       (r.repeat ? '<span class="pill grey">' + ico('repeat') + repTxt(r.repeat) + '</span>' : '') +
       (!r.hadTime && !r.hadDate ? '<span class="pill grey">in ' + S.defaultMinutes + ' min (default)</span>' : '');
   }
-  $$('.examples button').forEach(function (b) { b.onclick = function () { input.value = b.textContent.replace(/[“”]/g, ''); updatePreview(); input.focus(); }; });
+  function updatePreview() {
+    var t = input.value.trim();
+    $('#send').disabled = !t;
+    $('#preview').innerHTML = $('#sayform').classList.contains('hidden') ? '' : previewHtml(t);
+  }
+
 
   function tellAgenda(when) {
     var start = sod(Date.now()) + (when === 'tomorrow' ? 864e5 : 0), end = start + 864e5;
@@ -371,12 +423,14 @@
   function showAlert(n) {
     alertOpen = n;
     notify(n);
-    var s = openSheet('<div class="bell">' + ico('bell') + '</div><div class="sub" style="margin:0">' +
-      (n.due < Date.now() - MIN ? 'Due ' + relTxt(n.due) : 'Reminder') + '</div><div class="big">' + esc(n.title) + '</div>' +
-      (n.notes ? '<div class="sub">' + esc(n.notes) + '</div>' : '') +
-      '<div class="grid"><button class="btn" data-a="done">' + ico('check') + 'Done</button><button class="btn ghost" data-a="s10">+10 min</button>' +
-      '<button class="btn ghost" data-a="s30">+30 min</button><button class="btn ghost" data-a="tm">Tomorrow</button></div>' +
-      '<div class="actions"><button class="btn ghost sm grow" data-a="edit">' + ico('edit') + 'Edit</button><button class="btn ghost sm grow" data-a="close">Later</button></div>' +
+    var late = n.due < Date.now() - MIN;
+    var s = openSheet('<svg class="mascot-al"><use href="#mascot"/></svg><p class="ask">You asked me to remember:</p>' +
+      '<div class="what">' + ico(iconFor(n.title)) + '<span>' + esc(n.title) + '</span></div>' +
+      '<p class="due">' + (late ? 'Due ' + relTxt(n.due) + ' · ' + fmtTime(n.due) : 'Now · ' + fmtTime(n.due)) + (n.notes ? '<br>' + esc(n.notes) : '') + '</p>' +
+      '<div class="stack"><button class="btn" data-a="done">' + ico('checkc') + 'Done</button>' +
+      '<button class="btn line" data-a="s10">' + ico('snooze') + 'Snooze 10 min</button>' +
+      '<button class="btn line" data-a="tm">' + ico('calm') + 'Move to tomorrow</button></div>' +
+      '<div class="links"><button data-a="s30">+30 min</button><button data-a="edit">Edit</button><button data-a="close">Later</button></div>' +
       '<div class="listen"></div>', 'alert');
     s.dataset.lock = '1';
     var stopListen = function () { if (rec) try { rec.abort(); } catch (e) {} };
@@ -457,16 +511,18 @@
     if (!S.clientId) { openSettings(true); return; }
     setChip('busy', 'Connecting…');
     return G.signIn(S.clientId, { full: S.fullScope, prompt: prompt }).then(function () {
-      toast('Google connected'); return doSync().then(loadDay);
+      toast('Google connected');
+      G.profile().then(function (p) { if (p && p.given_name) { localStorage.setItem('nudgely.gname', p.given_name); greet(); } });
+      return doSync().then(loadDay);
     }, function (e) { chipIdle(); toast(e.message); });
   }
   chip.onclick = function () { if (G.token()) doSync().then(loadDay); else connect(); };
 
   function loadDay() {
-    var box = $('#events'), head = $('#ev-head');
+    var box = $('#events');
     if (!S.showEvents) { $('#agenda').classList.add('hidden'); return; }
     $('#agenda').classList.remove('hidden');
-    head.textContent = 'Today · ' + new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
+    $('#ev-badge').textContent = '';
     if (!G.token()) {
       box.innerHTML = '<div class="connect-card">' + ico('cal') + '<div style="flex:1"><b>See your day here</b><span>' +
         (S.clientId ? 'Connect Google to show today\u2019s events and sync notes.' : 'Add your Google Client ID once to sync phone and PC.') +
@@ -482,17 +538,19 @@
     });
   }
   function paintEvents(evs, stale) {
-    var box = $('#events');
-    if (!evs.length) { box.innerHTML = '<div class="empty">No events on your calendar today' + (stale ? ' (offline)' : '') + '.</div>'; return; }
-    var now = Date.now();
-    box.innerHTML = evs.map(function (e) {
-      var past = !e.allDay && e.end && e.end < now;
-      return '<div class="ev" style="' + (past ? 'opacity:.5' : '') + '"><span class="bar" style="background:' + esc(e.color) + '"></span>' +
-        '<span class="t">' + (e.allDay ? 'All day' : fmtTime(e.start)) + '</span><div><div class="n">' + esc(e.title) + '</div>' +
-        '<div class="sub" style="margin:2px 0 0;font-size:.8rem">' + esc(e.cal || '') + (e.where ? ' · ' + esc(e.where) : '') + '</div></div></div>';
-    }).join('');
+    var box = $('#events'), now = Date.now();
+    $('#ev-badge').textContent = evs.length ? evs.length + (evs.length === 1 ? ' event' : ' events') : '';
+    if (!evs.length) { box.innerHTML = '<div class="empty">No events on your calendar today' + (stale ? ' (offline copy)' : '') + '.</div>'; return; }
+    var span = function (e) { return e.allDay ? 'All day' : fmtTime(e.start) + (e.end ? ' – ' + fmtTime(e.end) : ''); };
+    var next = evs.filter(function (e) { return !e.allDay && e.start > now; })[0];
+    box.innerHTML = '<div class="tl">' + evs.map(function (e) {
+      var nowE = !e.allDay && e.start <= now && e.end > now, past = !e.allDay && e.end && e.end <= now;
+      return '<div class="ev' + (nowE ? ' now' : '') + (past ? ' past' : '') + '"><b>' + span(e) + '</b><span>' + esc(e.title) +
+        (e.where ? ' · ' + esc(e.where) : '') + '</span></div>';
+    }).join('') + '</div>' + (next ? '<div class="next"><span class="lbl">' + ico('cal') + 'Next event</span><div class="w"><b>' + esc(next.title) +
+      '</b><span>Today at ' + fmtTime(next.start) + ' · ' + relTxt(next.start) + '</span></div>' + ico('chev') + '</div>' : '');
   }
-  $('#readday').onclick = function () { tellAgenda('today'); };
+  $('#act-read').onclick = function () { tellAgenda('today'); };
 
   // ---------- settings ----------
   var ORIGIN = location.origin + location.pathname.replace(/index\.html$/, '').replace(/\/$/, '');
@@ -524,6 +582,8 @@
       '<li>Do the same Connect on your phone and PC. Both use the same Client ID and stay in step through the <b>Nudgely</b> calendar.</li>' +
       '<li>Optional: in Google Calendar, untick <b>Nudgely</b> under My calendars to hide it. Check once that its alerts still reach your phone.</li></ol></details>' +
       tog('s-full', 'Use full calendar permission', 'Only if connecting fails with the normal permission.', S.fullScope) +
+      '<div class="sec">You</div>' +
+      '<label class="field"><span>What should I call you?</span><input id="s-name" placeholder="From your Google account" value="' + esc(S.name || '') + '"></label>' +
       '<div class="sec">Reminders</div>' +
       '<div class="row"><label class="field"><span>No time said? Remind me in</span>' + sel('s-def', [[5, '5 min'], [10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [60, '1 hour']], S.defaultMinutes) + '</label>' +
       '<label class="field"><span>Nag again every</span>' + sel('s-nag', [[5, '5 min'], [10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [60, '1 hour']], S.nagMinutes) + '</label></div>' +
@@ -541,12 +601,13 @@
       '<label class="field"><span>Theme</span>' + sel('s-theme', [['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']], S.theme) + '</label>' +
       '<div class="sec">Your data</div>' +
       '<div class="row" style="gap:8px"><button class="btn ghost sm" id="s-exp">Export backup</button><button class="btn ghost sm" id="s-imp">Import backup</button><button class="btn danger sm" id="s-clr">Clear done</button></div>' +
-      '<div class="about"><b>Nudgely</b> ' + VERSION + '<br>Made by BYK · All Rights Reserved<br>Ask for permission to reuse: bkar.dev@gmail.com</div>');
+      '<div class="about"><svg><use href="#mascot"/></svg><br><b>Nudgely</b> ' + VERSION + '<br>Made by BYK · All Rights Reserved<br>Ask for permission to reuse: bkar.dev@gmail.com</div>');
     $('[data-x]', s).onclick = function () { s.remove(); };
     var bind = function (id, key, conv) { var el = $('#' + id, s); el.onchange = function () { S[key] = el.type === 'checkbox' ? el.checked : conv ? conv(el.value) : el.value; saveSettings(); applyTheme(); render(); updatePreview(); if (key === 'showEvents') loadDay(); }; };
     bind('s-ev', 'showEvents'); bind('s-gn', 'googleNags', Number); bind('s-full', 'fullScope'); bind('s-def', 'defaultMinutes', Number); bind('s-nag', 'nagMinutes', Number);
     bind('s-mh', 'morningHour', Number); bind('s-nagdef', 'nag'); bind('s-auto', 'autoSave'); bind('s-read', 'readAloud'); bind('s-listen', 'listenReply');
     bind('s-lang', 'lang'); bind('s-rate', 'rate', Number); bind('s-theme', 'theme');
+    var nm = $('#s-name', s); nm.onchange = function () { S.name = nm.value.trim(); saveSettings(); greet(); };
     var cid = $('#s-cid', s); cid.onchange = function () { S.clientId = cid.value.trim(); saveSettings(); chipIdle(); loadDay(); };
     if (focusId === true) setTimeout(function () { cid.focus(); $('details', s).open = true; }, 100);
     var bi = $('#s-in', s); if (bi) bi.onclick = function () { S.clientId = cid.value.trim(); saveSettings(); s.remove(); connect('consent'); };
@@ -576,15 +637,16 @@
       };
       f.click();
     };
-    $('#s-clr', s).onclick = function () {
-      var d = notes.filter(function (n) { return n.done; });
-      if (!d.length) return toast('No done notes');
-      if (!confirm('Delete ' + d.length + ' done notes on all your devices?')) return;
-      d.forEach(function (n) { notes.splice(notes.indexOf(n), 1); if (n.eventId) store.addTombstone(n.eventId); });
-      store.save(); render(); scheduleSync(); toast('Cleared');
-    };
+    $('#s-clr', s).onclick = clearDone;
   }
-  $('#settings').onclick = function () { openSettings(); };
+  function clearDone() {
+    var d = notes.filter(function (n) { return n.done; });
+    if (!d.length) return toast('No done notes');
+    if (!confirm('Delete ' + d.length + ' done notes on all your devices?')) return;
+    d.forEach(function (n) { notes.splice(notes.indexOf(n), 1); if (n.eventId) store.addTombstone(n.eventId); });
+    store.save(); render(); scheduleSync(); toast('Cleared');
+  }
+  $$('[data-open=settings]').forEach(function (b) { b.onclick = function () { openSettings(); }; });
 
   // ---------- install ----------
   var deferred = null;
@@ -593,10 +655,12 @@
 
   // ---------- greeting ----------
   function greet() {
-    var h = new Date().getHours();
-    $('#hello').textContent = h < 5 ? 'Still up?' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+    var h = new Date().getHours(), name = S.name || localStorage.getItem('nudgely.gname') || '';
+    var g = h < 5 ? 'Hello' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+    $('#hello').textContent = g + (name ? ', ' + name : '') + '!';
     var open = notes.filter(function (n) { return !n.done && n.due < sod(Date.now()) + 864e5; }).length;
-    $('#sub').textContent = open ? open + ' thing' + (open > 1 ? 's' : '') + ' on your list today' : 'What should I remember for you?';
+    $('#sub').textContent = open ? 'You have ' + open + ' thing' + (open > 1 ? 's' : '') + ' to remember today.' : 'How can I help you today?';
+    $('#today-date').textContent = new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   }
 
   // ---------- start ----------

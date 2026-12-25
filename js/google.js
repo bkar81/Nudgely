@@ -3,8 +3,8 @@
 (function (root) {
   'use strict';
   var API = 'https://www.googleapis.com/calendar/v3';
-  var SCOPES_NARROW = 'https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.readonly';
-  var SCOPES_FULL = 'https://www.googleapis.com/auth/calendar';
+  var SCOPES_NARROW = 'profile https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.readonly';
+  var SCOPES_FULL = 'profile https://www.googleapis.com/auth/calendar';
   var LS = 'nudgely.gtoken';
   var tokenClient = null, gisLoading = null, pending = null;
 
@@ -194,5 +194,11 @@
     });
   }
 
-  root.NudgeGoogle = { signIn: signIn, signOut: signOut, token: token, wasConnected: wasConnected, sync: sync, readDay: readDay, ensureCalendar: ensureCalendar };
+  function profile() {
+    var tk = token(); if (!tk) return Promise.resolve(null);
+    return fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + tk } })
+      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+  }
+
+  root.NudgeGoogle = { profile: profile, signIn: signIn, signOut: signOut, token: token, wasConnected: wasConnected, sync: sync, readDay: readDay, ensureCalendar: ensureCalendar };
 })(this);
