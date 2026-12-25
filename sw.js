@@ -1,5 +1,5 @@
 /* Nudgely service worker · © BYK. All Rights Reserved. */
-const CACHE = 'nudgely-1.0.1';
+const CACHE = 'nudgely-1.1.0';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/parser.js', 'js/google.js', 'js/app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/badge-96.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
